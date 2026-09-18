@@ -259,8 +259,8 @@ for n in numbers:
     if r.returncode == 0 and r.stdout.strip():
         results.append(json.loads(r.stdout.strip()))
 
-# Priority: merge_ready > actionable_review > waiting_for_summary > needs_rebase
-for state in ('merge_ready', 'actionable_review', 'waiting_for_summary', 'needs_rebase'):
+# Priority: merge_ready > actionable_review > ci_failed > waiting_for_summary > ci_pending > needs_rebase
+for state in ('merge_ready', 'actionable_review', 'ci_failed', 'waiting_for_summary', 'ci_pending', 'needs_rebase'):
     for r in results:
         if r.get('state') == state:
             if state == 'merge_ready':
@@ -276,11 +276,42 @@ for state in ('merge_ready', 'actionable_review', 'waiting_for_summary', 'needs_
                     'pr':      r['pr'],
                     'title':   r['title'],
                     'url':     r['url'],
-                    'threads': r.get('activeThreads', [])
+                    'headRefName': r.get('headRefName'),
+                    'threads': r.get('activeThreads', []),
+                    'failedChecks': r.get('failedChecks', [])
                 }))
+            elif state == 'ci_failed':
+                # One fix attempt per head: a CI failure the agent cannot fix
+                # (infra, flaky runner) is deterministic on the same commit, and
+                # re-firing every tick is the loop shape that burned 327 drive
+                # attempts on the EAA scanner. A fix push makes a new head → new attempt.
+                fp = 'ci:' + str(r.get('headRefOid'))
+                seen = subprocess.run([script, 'was-dispatched', str(r['pr']), fp],
+                                      capture_output=True, text=True).stdout.strip()
+                if seen == 'yes':
+                    print(json.dumps({
+                        'action': 'wait',
+                        'pr':     r['pr'],
+                        'title':  r['title'],
+                        'url':    r['url'],
+                        'reason': 'CI still failing after a fix attempt on this head (%s) — needs a human' % ', '.join(r.get('failedChecks', []))
+                    }))
+                else:
+                    print(json.dumps({
+                        'action':  'fix-review',
+                        'pr':      r['pr'],
+                        'title':   r['title'],
+                        'url':     r['url'],
+                        'headRefName': r.get('headRefName'),
+                        'threads': [],
+                        'failedChecks': r.get('failedChecks', []),
+                        'ciFingerprint': fp
+                    }))
             else:
                 reason = ('PR has a merge conflict — needs rebase'
                           if state == 'needs_rebase'
+                          else 'waiting for CI: ' + ', '.join(r.get('pendingChecks', []) or ['checks not registered yet'])
+                          if state == 'ci_pending'
                           else 'waiting for Copilot review summary')
                 print(json.dumps({
                     'action': 'wait',

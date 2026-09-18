@@ -31,7 +31,7 @@ name="${REPO#*/}"
 
 pr_snapshot() {
   local pr="$1"
-  gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { number title url state headRefName isDraft mergeStateStatus reviews(first:20) { nodes { author { login } body submittedAt state commit { oid } } } reviewThreads(first:100) { nodes { id isResolved isOutdated path line comments(first:20) { nodes { author { login } body url createdAt } } } } } } }' \
+  gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { number title url state headRefName headRefOid isDraft mergeStateStatus commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:30) { nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } reviews(first:20) { nodes { author { login } body submittedAt state commit { oid } } } reviewThreads(first:100) { nodes { id isResolved isOutdated path line comments(first:20) { nodes { author { login } body url createdAt } } } } } } }' \
     -F owner="$owner" -F name="$name" -F number="$pr"
 }
 
@@ -69,12 +69,43 @@ for thread in threads:
             "line": thread.get("line"),
             "body": bodies[-1]
         })
+# CI on the head commit. Until 2026-09-18 merge_ready ignored checks entirely:
+# PRs merged 12-136s after opening with `Go tests` FAILURE on every one, and main
+# had 0 green runs in 400 (since 2026-07-13). A merge now needs every check green.
+ci_nodes = ((pr.get("commits") or {}).get("nodes") or [{}])
+rollup = ((ci_nodes[0].get("commit") or {}).get("statusCheckRollup") or {}) if ci_nodes else {}
+failed_checks, pending_checks = [], []
+for ctx in (rollup.get("contexts") or {}).get("nodes") or []:
+    if ctx.get("__typename") == "CheckRun":
+        name = ctx.get("name")
+        if ctx.get("status") != "COMPLETED":
+            pending_checks.append(name)
+        elif ctx.get("conclusion") not in ("SUCCESS", "NEUTRAL", "SKIPPED"):
+            failed_checks.append(name)
+    elif ctx.get("__typename") == "StatusContext":
+        name = ctx.get("context")
+        st = ctx.get("state")
+        if st in ("PENDING", "EXPECTED"):
+            pending_checks.append(name)
+        elif st != "SUCCESS":
+            failed_checks.append(name)
+if failed_checks:
+    ci = "failure"
+elif pending_checks or not rollup:
+    ci = "pending"   # no rollup yet = checks not registered; never merge on that
+else:
+    ci = "success"
+
 if not summary_seen:
     state = "waiting_for_summary"
 elif active_threads:
     state = "actionable_review"
+elif ci == "failure":
+    state = "ci_failed"
 elif pr.get("mergeStateStatus") == "DIRTY":
     state = "needs_rebase"
+elif ci == "pending":
+    state = "ci_pending"
 else:
     state = "merge_ready"
 print(json.dumps({
@@ -82,10 +113,14 @@ print(json.dumps({
     "title": pr["title"],
     "url": pr["url"],
     "headRefName": pr["headRefName"],
+    "headRefOid": pr.get("headRefOid"),
     "state": state,
     "activeThreads": active_threads,
     "summarySeen": summary_seen,
-    "mergeStateStatus": pr.get("mergeStateStatus")
+    "mergeStateStatus": pr.get("mergeStateStatus"),
+    "ci": ci,
+    "failedChecks": sorted(set(failed_checks)),
+    "pendingChecks": sorted(set(pending_checks))
 }))
 PY
   rm -f "$snapshot_file"
