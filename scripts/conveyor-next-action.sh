@@ -260,7 +260,7 @@ for n in numbers:
         results.append(json.loads(r.stdout.strip()))
 
 # Priority: merge_ready > actionable_review > ci_failed > waiting_for_summary > ci_pending > needs_rebase
-for state in ('merge_ready', 'actionable_review', 'ci_failed', 'waiting_for_summary', 'ci_pending', 'needs_rebase'):
+for state in ('merge_ready', 'actionable_review', 'ci_failed', 'waiting_for_summary', 'ci_pending', 'ci_unproven', 'needs_rebase'):
     for r in results:
         if r.get('state') == state:
             if state == 'merge_ready':
@@ -308,7 +308,9 @@ for state in ('merge_ready', 'actionable_review', 'ci_failed', 'waiting_for_summ
                         'ciFingerprint': fp
                     }))
             else:
-                reason = ('PR has a merge conflict — needs rebase'
+                reason = ('no check succeeded (only skipped or neutral) — needs a human'
+                          if state == 'ci_unproven'
+                          else 'PR has a merge conflict — needs rebase'
                           if state == 'needs_rebase'
                           else 'waiting for CI: ' + ', '.join(r.get('pendingChecks', []) or ['checks not registered yet'])
                           if state == 'ci_pending'

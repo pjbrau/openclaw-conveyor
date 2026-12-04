@@ -31,7 +31,7 @@ name="${REPO#*/}"
 
 pr_snapshot() {
   local pr="$1"
-  gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { number title url state headRefName headRefOid isDraft mergeStateStatus commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:30) { nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } reviews(first:20) { nodes { author { login } body submittedAt state commit { oid } } } reviewThreads(first:100) { nodes { id isResolved isOutdated path line comments(first:20) { nodes { author { login } body url createdAt } } } } } } }' \
+  gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { number title url state headRefName headRefOid isDraft mergeStateStatus commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:100) { nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } reviews(first:20) { nodes { author { login } body submittedAt state commit { oid } } } reviewThreads(first:100) { nodes { id isResolved isOutdated path line comments(first:20) { nodes { author { login } body url createdAt } } } } } } }' \
     -F owner="$owner" -F name="$name" -F number="$pr"
 }
 
@@ -89,10 +89,16 @@ for ctx in (rollup.get("contexts") or {}).get("nodes") or []:
             pending_checks.append(name)
         elif st != "SUCCESS":
             failed_checks.append(name)
-if failed_checks:
+# "Nothing failed" is not a pass: at least one check must have succeeded. The rollup's
+# own state also covers contexts beyond the page fetched above.
+passed = any(c.get("conclusion") == "SUCCESS" or c.get("state") == "SUCCESS"
+             for c in (rollup.get("contexts") or {}).get("nodes") or [])
+if failed_checks or rollup.get("state") in ("FAILURE", "ERROR"):
     ci = "failure"
-elif pending_checks or not rollup:
+elif pending_checks or not rollup or rollup.get("state") in ("PENDING", "EXPECTED"):
     ci = "pending"   # no rollup yet = checks not registered; never merge on that
+elif not passed:
+    ci = "unproven"  # only skipped/neutral checks
 else:
     ci = "success"
 
@@ -106,6 +112,8 @@ elif pr.get("mergeStateStatus") == "DIRTY":
     state = "needs_rebase"
 elif ci == "pending":
     state = "ci_pending"
+elif ci == "unproven":
+    state = "ci_unproven"
 else:
     state = "merge_ready"
 print(json.dumps({
