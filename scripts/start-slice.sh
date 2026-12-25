@@ -14,17 +14,25 @@ fi
 source "$(dirname "${BASH_SOURCE[0]}")/project.sh"
 enter_project
 
+# Every refusal comes before HEAD moves: a refusal used to leave the checkout on
+# main, where the caller's next commit and push went.
+if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]] || ! git check-ref-format "refs/heads/$BRANCH"; then
+  echo "error: '$BRANCH' is not a usable work branch name" >&2
+  exit 1
+fi
+
 git fetch "$REMOTE" main --quiet
+remote_branch="$(git ls-remote --heads "$REMOTE" "refs/heads/$BRANCH")"
+if [[ -n "$remote_branch" ]]; then
+  echo "error: branch '$BRANCH' already exists on $REMOTE — cannot recreate" >&2
+  exit 1
+fi
+
 git checkout main --quiet
 git reset --hard "$REMOTE/main" --quiet
 
-# If the branch exists locally but has NOT been pushed to remote, it's a
-# leftover from a failed previous run — safe to delete and recreate.
+# A local branch that was never pushed is a leftover from a failed run.
 if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  if git ls-remote --exit-code "$REMOTE" "refs/heads/$BRANCH" >/dev/null 2>&1; then
-    echo "error: branch '$BRANCH' already exists on $REMOTE — cannot recreate" >&2
-    exit 1
-  fi
   git branch -D "$BRANCH" --quiet
 fi
 

@@ -127,7 +127,8 @@ Then verify:
   go test ./...
   bash scripts/check-test-logf.sh .
 Fix failures until all pass. Then:
-  git add -A && git commit -m "fix: address review" && git push
+  bash ${SCRIPTS}/finish-slice.sh ${branch} "fix: address review"
+It commits and pushes to the open PR. Never run git push yourself.
 Do NOT open a new PR. Stop.
 PROMPT
 )"
@@ -155,12 +156,9 @@ Write one focused test file for the named package.
 bash ${SCRIPTS}/start-slice.sh ${branch}
 <write tests>
 go test ./...
-git add -A && git commit -m "test: coverage for ${pkg}" && git push
-*** NEVER use gh pr create directly ***
-bash ${SCRIPTS}/open-pr-with-review.sh "test: coverage for ${pkg}" ""
-pr_num=\$(gh pr list --repo ${REPO} --head ${branch} --state open --json number -q '.[0].number')
-bash ${SCRIPTS}/router-conveyor.sh record-started "\$pr_num"
-Stop.
+bash ${SCRIPTS}/finish-slice.sh ${branch} "test: coverage for ${pkg}"
+*** finish-slice.sh commits, pushes and opens the PR. Never run git push or gh pr create yourself. ***
+If a script fails, stop.
 PROMPT
 )"
     ;;
@@ -186,12 +184,9 @@ bash ${SCRIPTS}/start-slice.sh ${branch}
 <implement>
 go build ./...
 go test ./...
-git add -A && git commit -m "feat: <title from issue>" && git push
-*** NEVER use gh pr create directly ***
-bash ${SCRIPTS}/open-pr-with-review.sh "feat: <title>" "Closes #${issue}"
-pr_num=\$(gh pr list --repo ${REPO} --head ${branch} --state open --json number -q '.[0].number')
-bash ${SCRIPTS}/router-conveyor.sh record-started "\$pr_num"
-Stop.
+bash ${SCRIPTS}/finish-slice.sh ${branch} "feat: <title from issue>" "Closes #${issue}"
+*** finish-slice.sh commits, pushes and opens the PR. Never run git push or gh pr create yourself. ***
+If a script fails, stop.
 PROMPT
 )"
     ;;

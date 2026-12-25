@@ -197,19 +197,29 @@ PY
   gaps_file="$(mktemp)"
   "$SCRIPT_DIR/coverage-gaps.sh" >"$gaps_file"
   python3 - "$gaps_file" <<'PY'
-import json, sys
+import json, sys, subprocess
 with open(sys.argv[1]) as f:
     gaps = json.load(f)
-targets = [p for p in gaps if p['coverage'] < 100.0]
+
+def branch_for(pkg):
+    return 'test/' + pkg.replace('/', '-') + '-coverage'
+
+# start-slice refuses a branch name that is already on origin, so a package whose
+# branch is still there is left alone and the next one is taken.
+heads = subprocess.run(['git', 'ls-remote', '--heads', 'origin'],
+                       capture_output=True, text=True, check=True).stdout
+taken = {line.split()[1].removeprefix('refs/heads/') for line in heads.splitlines()}
+targets = [p for p in gaps if p['coverage'] < 100.0 and branch_for(p['package']) not in taken]
 if not targets:
-    print(json.dumps({"action": "nothing-to-do", "reason": "all packages at 100% coverage"}))
+    print(json.dumps({"action": "nothing-to-do",
+                      "reason": "every package is at 100% coverage or has its branch on origin"}))
     sys.exit(0)
 target = targets[0]
 pkg = target['package']
-branch = 'test/' + pkg.replace('/', '-') + '-coverage'
+branch = branch_for(pkg)
 
 # Compute uncovered functions via go test -coverprofile
-import subprocess, os, tempfile, re as rego
+import os, tempfile, re as rego
 repo_root = subprocess.check_output(['git', 'rev-parse', '--show-toplevel'],
                                      text=True).strip()
 cov_file = tempfile.mktemp(suffix='.out')
