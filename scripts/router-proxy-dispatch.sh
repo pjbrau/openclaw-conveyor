@@ -14,6 +14,7 @@ set -euo pipefail
 
 REPO=pjbrau/openclaw-router-proxy
 PROJECT_DIR=/home/petter-brautaset/projects/openclaw-router-proxy
+export ROUTER_PROXY_DIR="$PROJECT_DIR"
 SCRIPTS=/home/petter-brautaset/projects/openclaw-conveyor/scripts
 REPO_SLUG=pjbrau-openclaw-router-proxy
 LOCK_FILE=/home/petter-brautaset/.openclaw/locks/conveyor-${REPO_SLUG}.lock

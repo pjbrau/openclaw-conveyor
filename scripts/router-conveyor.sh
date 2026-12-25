@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${ROUTER_PROXY_REPO:-pjbrau/openclaw-router-proxy}"
-STATE_DIR="${ROUTER_CONVEYOR_STATE_DIR:-.river}"
+source "$(dirname "${BASH_SOURCE[0]}")/project.sh"
+# Absolute: a path relative to the caller split the state over several files.
+STATE_DIR="${ROUTER_CONVEYOR_STATE_DIR:-$PROJECT_DIR/.river}"
 STATE_FILE="${ROUTER_CONVEYOR_STATE_FILE:-$STATE_DIR/router-conveyor-state.json}"
 
 require_bin() {
@@ -15,6 +16,10 @@ require_bin() {
 require_bin gh
 require_bin python3
 
+if [[ -z "${ROUTER_CONVEYOR_STATE_DIR:-}" && ! -d "$PROJECT_DIR" ]]; then
+  echo "conveyor: no checkout at $PROJECT_DIR" >&2
+  exit 1
+fi
 mkdir -p "$STATE_DIR"
 if [[ ! -f "$STATE_FILE" ]]; then
   cat >"$STATE_FILE" <<'JSON'

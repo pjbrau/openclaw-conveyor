@@ -11,8 +11,8 @@ if [[ -z "$BRANCH" ]]; then
   exit 1
 fi
 
-REPO_ROOT="${REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-cd "$REPO_ROOT"
+source "$(dirname "${BASH_SOURCE[0]}")/project.sh"
+enter_project
 
 git fetch "$REMOTE" main --quiet
 git checkout main --quiet

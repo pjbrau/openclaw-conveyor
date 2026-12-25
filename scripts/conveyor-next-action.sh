@@ -11,6 +11,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/project.sh"
+# Everything below (git, go, the scope gate script) runs in the project checkout.
+enter_project
 
 # ── 1. Check for open PRs ───────────────────────────────────────────────────
 open_prs_file="$(mktemp)"

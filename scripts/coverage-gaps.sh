@@ -3,8 +3,8 @@
 # Output: JSON array [{"package":"cmd/proxy","coverage":45.4,"full_package":"github.com/..."}, ...]
 set -euo pipefail
 
-REPO_ROOT="${REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-cd "$REPO_ROOT"
+source "$(dirname "${BASH_SOURCE[0]}")/project.sh"
+enter_project
 
 # Detect module name from go.mod (works for any Go repo)
 MODULE=$(awk '/^module /{print $2; exit}' go.mod)
@@ -18,7 +18,7 @@ go test -cover ./... >"$cover_out" 2>/dev/null || true
 # Blank lines and #-comments are ignored. Lets us retire packages whose
 # remaining gap is structurally untestable (e.g. main(), huge-arg wiring,
 # browser-launching helpers) so the oracle stops re-dispatching them forever.
-IGNORE_FILE="${CONVEYOR_COVERAGE_IGNORE:-$REPO_ROOT/.conveyor-coverage-ignore}"
+IGNORE_FILE="${CONVEYOR_COVERAGE_IGNORE:-$PROJECT_DIR/.conveyor-coverage-ignore}"
 
 python3 - "$cover_out" "$MODULE" "$IGNORE_FILE" <<'PY'
 import sys, json, re, os

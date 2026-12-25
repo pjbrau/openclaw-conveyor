@@ -5,7 +5,6 @@
 # Output: {"pr":101,"url":"https://github.com/pjbrau/openclaw-router-proxy/pull/101"}
 set -euo pipefail
 
-REPO="${ROUTER_PROXY_REPO:-pjbrau/openclaw-router-proxy}"
 TITLE="${1:-}"
 BODY="${2:-}"
 
@@ -15,8 +14,8 @@ if [[ -z "$TITLE" ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-cd "$REPO_ROOT"
+source "$SCRIPT_DIR/project.sh"
+enter_project
 
 abort_with_dead_branch() {
   local reason="$1" logfile="$2"

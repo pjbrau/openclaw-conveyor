@@ -16,7 +16,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)/openclaw-router-proxy}"
+source "$SCRIPT_DIR/project.sh"
 JOBS_STATE="${JOBS_STATE:-$HOME/.openclaw/cron/jobs-state.json}"
 CONVEYOR_JOB_ID="06801882-7703-44b5-a5f4-866749123947"
 LOCK_FILE="/tmp/conveyor-preflight.lock"
@@ -25,7 +25,7 @@ LOCK_FILE="/tmp/conveyor-preflight.lock"
 exec 9>"$LOCK_FILE"
 flock -n 9 || { echo "preflight already running, skipping"; exit 0; }
 
-cd "$REPO_ROOT"
+enter_project
 
 action_json="$("$SCRIPT_DIR/conveyor-next-action.sh" 2>&1)"
 action="$(echo "$action_json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('action',''))")"
@@ -49,8 +49,8 @@ case "$action" in
     title="$(echo "$action_json"  | python3 -c "import json,sys; print(json.load(sys.stdin)['title'])")"
     echo "Opening PR for orphaned branch: $branch"
     # Force-reset local branch to the remote state (avoids stale local divergence)
-    git -C "$REPO_ROOT" fetch origin "$branch"
-    git -C "$REPO_ROOT" checkout -B "$branch" "origin/$branch"
+    git -C "$PROJECT_DIR" fetch origin "$branch"
+    git -C "$PROJECT_DIR" checkout -B "$branch" "origin/$branch"
     result="$(bash "$SCRIPT_DIR/open-pr-with-review.sh" "$title")"
     pr_num="$(echo "$result" | python3 -c "import json,sys; print(json.load(sys.stdin)['pr'])")"
     bash "$SCRIPT_DIR/router-conveyor.sh" record-started "$pr_num"
