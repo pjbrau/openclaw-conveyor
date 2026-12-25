@@ -219,7 +219,15 @@ PY
 
   # ── 3. No open PRs — find next coverage target ─────────────────────────
   gaps_file="$(mktemp)"
-  "$SCRIPT_DIR/coverage-gaps.sh" >"$gaps_file"
+  gaps_rc=0
+  "$SCRIPT_DIR/coverage-gaps.sh" >"$gaps_file" || gaps_rc=$?
+  if [[ "$gaps_rc" -eq 3 ]]; then
+    # Cache-only caller, and nothing measured for this commit yet.
+    rm -f "$gaps_file"
+    echo '{"action":"wait","reason":"coverage not measured for this commit yet; the scheduled dispatcher run measures it"}'
+    exit 0
+  fi
+  [[ "$gaps_rc" -eq 0 ]] || exit "$gaps_rc"
   python3 - "$gaps_file" <<'PY'
 import json, sys, subprocess
 with open(sys.argv[1]) as f:
@@ -251,25 +259,27 @@ branch = branch_for(pkg)
 import os, tempfile, re as rego
 repo_root = subprocess.check_output(['git', 'rev-parse', '--show-toplevel'],
                                      text=True).strip()
-cov_file = tempfile.mktemp(suffix='.out')
-try:
-    subprocess.run(
-        ['go', 'test', '-coverprofile', cov_file, target['full_package']],
-        capture_output=True, cwd=repo_root
-    )
-    result = subprocess.run(
-        ['go', 'tool', 'cover', '-func', cov_file],
-        capture_output=True, text=True, cwd=repo_root
-    )
-    uncovered = []
-    for line in result.stdout.splitlines():
-        m = rego.match(r'(\S+)\s+(\S+)\s+([\d.]+)%', line)
-        if m and m.group(3) != '100.0' and not line.startswith('total:'):
-            file_func = m.group(1).split(':')[-1] + ':' + m.group(2)
-            uncovered.append({'fn': m.group(2), 'file': m.group(1).split(':')[0].split('/')[-1], 'pct': float(m.group(3))})
-finally:
-    if os.path.exists(cov_file):
-        os.unlink(cov_file)
+uncovered = []
+# The profile runs the package's tests; a cache-only caller only needs the action.
+if os.environ.get('CONVEYOR_COVERAGE_CACHE_ONLY') != '1':
+    cov_file = tempfile.mktemp(suffix='.out')
+    try:
+        subprocess.run(
+            ['go', 'test', '-coverprofile', cov_file, target['full_package']],
+            capture_output=True, cwd=repo_root
+        )
+        result = subprocess.run(
+            ['go', 'tool', 'cover', '-func', cov_file],
+            capture_output=True, text=True, cwd=repo_root
+        )
+        for line in result.stdout.splitlines():
+            m = rego.match(r'(\S+)\s+(\S+)\s+([\d.]+)%', line)
+            if m and m.group(3) != '100.0' and not line.startswith('total:'):
+                file_func = m.group(1).split(':')[-1] + ':' + m.group(2)
+                uncovered.append({'fn': m.group(2), 'file': m.group(1).split(':')[0].split('/')[-1], 'pct': float(m.group(3))})
+    finally:
+        if os.path.exists(cov_file):
+            os.unlink(cov_file)
 
 print(json.dumps({
     "action":           "new-slice",

@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s scripts/tests
 """
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -176,6 +177,54 @@ class OtherPrsTest(Case):
             with self.subTest(branch):
                 self.open_prs((branch, False))
                 self.assertEqual(self.action(), "merge")
+
+
+class PreflightTest(Case):
+    JOB = "06801882-7703-44b5-a5f4-866749123947"
+
+    def jobs(self, errors=0):
+        path = self.w.root / "jobs-state.json"
+        far = int(time.time() * 1000) + 900_000
+        path.write_text(json.dumps({"jobs": {self.JOB: {"state": {"nextRunAtMs": far, "consecutiveErrors": errors}}}}))
+        return path
+
+    def tick(self):
+        r = self.w.run("conveyor-preflight.sh")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_fresh_agent_lock_leaves_the_jobs_state_alone(self):
+        self.w.set(issues=EmptyBranchTest.ISSUES)
+        path = self.jobs()
+        before = path.read_bytes()
+        (self.w.root / "agent.lock").write_text(str(int(time.time())))
+        self.tick()
+        self.tick()
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_feature_backs_off_after_errors(self):
+        self.w.set(issues=EmptyBranchTest.ISSUES)
+        path = self.jobs(errors=3)
+        self.tick()
+        delay = json.loads(path.read_text())["jobs"][self.JOB]["state"]["nextRunAtMs"] - time.time() * 1000
+        self.assertTrue(200_000 < delay <= 300_000, delay)
+
+    def test_preflight_reads_coverage_but_never_measures_it(self):
+        self.w.set(coverage={"internal/a": 10.0})
+        path = self.jobs()
+        before = path.read_bytes()
+        self.tick()
+        self.assertEqual(self.w.calls("go"), [])
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.w.run("conveyor-next-action.sh").returncode, 0)  # the dispatcher's run
+        measured = self.w.calls("go")
+        self.tick()
+        self.assertEqual(self.w.calls("go"), measured)
+        self.assertNotEqual(path.read_bytes(), before)
+
+    def test_a_failed_test_run_is_not_cached(self):
+        self.w.set(coverage={"internal/a": 10.0}, go_rc=1)
+        self.assertEqual(self.w.run("coverage-gaps.sh").returncode, 0)
+        self.assertEqual(self.w.run("coverage-gaps.sh", CONVEYOR_COVERAGE_CACHE_ONLY="1").returncode, 3)
 
 
 if __name__ == "__main__":
