@@ -11,20 +11,31 @@ if [[ -z "$BRANCH" ]]; then
   exit 1
 fi
 
-REPO_ROOT="${REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-cd "$REPO_ROOT"
+source "$(dirname "${BASH_SOURCE[0]}")/project.sh"
+enter_project
+
+# Every refusal comes before HEAD moves: a refusal used to leave the checkout on
+# main, where the caller's next commit and push went.
+if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]] || ! git check-ref-format "refs/heads/$BRANCH"; then
+  echo "error: '$BRANCH' is not a usable work branch name" >&2
+  exit 1
+fi
 
 git fetch "$REMOTE" main --quiet
+# An empty branch on the remote (pushed after a failed commit) is reused.
+remote_sha="$(git ls-remote --heads "$REMOTE" "refs/heads/$BRANCH" | cut -f1)"
+if [[ -n "$remote_sha" && "$(git rev-list --count "$REMOTE/main..$remote_sha" 2>/dev/null || echo unknown)" != "0" ]]; then
+  echo "error: branch '$BRANCH' already has commits on $REMOTE — cannot recreate" >&2
+  exit 1
+fi
+
 git checkout main --quiet
 git reset --hard "$REMOTE/main" --quiet
 
-# If the branch exists locally but has NOT been pushed to remote, it's a
-# leftover from a failed previous run — safe to delete and recreate.
+# A local branch of this name is left over from a failed run. Its commits may
+# never have been pushed, so they stay reachable under refs/conveyor-backup/.
 if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  if git ls-remote --exit-code "$REMOTE" "refs/heads/$BRANCH" >/dev/null 2>&1; then
-    echo "error: branch '$BRANCH' already exists on $REMOTE — cannot recreate" >&2
-    exit 1
-  fi
+  git update-ref "refs/conveyor-backup/$BRANCH/$(git rev-parse --short "refs/heads/$BRANCH")" "refs/heads/$BRANCH"
   git branch -D "$BRANCH" --quiet
 fi
 

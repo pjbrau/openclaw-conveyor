@@ -14,6 +14,7 @@ set -euo pipefail
 
 REPO=pjbrau/openclaw-router-proxy
 PROJECT_DIR=/home/petter-brautaset/projects/openclaw-router-proxy
+export ROUTER_PROXY_DIR="$PROJECT_DIR"
 SCRIPTS=/home/petter-brautaset/projects/openclaw-conveyor/scripts
 REPO_SLUG=pjbrau-openclaw-router-proxy
 LOCK_FILE=/home/petter-brautaset/.openclaw/locks/conveyor-${REPO_SLUG}.lock
@@ -85,20 +86,14 @@ case "$action" in
     _notify "merged PR #$pr"
     ;;
 
-  merge-validated)
-    pr="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["pr"])' "$action_json")"
-    echo "$LOG_TAG merging PR #$pr (local-validated — CI infra failure bypassed with --admin)"
-    bash "$SCRIPTS/router-conveyor.sh" merge "$pr" --admin
-    _notify "merged PR #$pr (local-validated, CI infra bypassed)"
-    ;;
-
   open-pr)
     branch="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["branch"])' "$action_json")"
     title="$(python3  -c 'import json,sys; print(json.loads(sys.argv[1])["title"])'  "$action_json")"
+    body="$(python3   -c 'import json,sys; print(json.loads(sys.argv[1]).get("body",""))' "$action_json")"
     echo "$LOG_TAG opening PR for orphan branch $branch"
     git fetch origin "$branch"
     git checkout -B "$branch" "origin/$branch"
-    pr_url="$(bash "$SCRIPTS/open-pr-with-review.sh" "$title" "")"
+    pr_url="$(bash "$SCRIPTS/open-pr-with-review.sh" "$title" "$body")"
     pr_num="$(gh pr list --repo "$REPO" --head "$branch" --state open --json number -q '.[0].number')"
     bash "$SCRIPTS/router-conveyor.sh" record-started "$pr_num"
     _notify "opened PR #$pr_num for $branch"
@@ -133,7 +128,8 @@ Then verify:
   go test ./...
   bash scripts/check-test-logf.sh .
 Fix failures until all pass. Then:
-  git add -A && git commit -m "fix: address review" && git push
+  bash ${SCRIPTS}/finish-slice.sh ${branch} "fix: address review"
+It commits and pushes to the open PR. Never run git push yourself.
 Do NOT open a new PR. Stop.
 PROMPT
 )"
@@ -161,12 +157,9 @@ Write one focused test file for the named package.
 bash ${SCRIPTS}/start-slice.sh ${branch}
 <write tests>
 go test ./...
-git add -A && git commit -m "test: coverage for ${pkg}" && git push
-*** NEVER use gh pr create directly ***
-bash ${SCRIPTS}/open-pr-with-review.sh "test: coverage for ${pkg}" ""
-pr_num=\$(gh pr list --repo ${REPO} --head ${branch} --state open --json number -q '.[0].number')
-bash ${SCRIPTS}/router-conveyor.sh record-started "\$pr_num"
-Stop.
+bash ${SCRIPTS}/finish-slice.sh ${branch} "test: coverage for ${pkg}"
+*** finish-slice.sh commits, pushes and opens the PR. Never run git push or gh pr create yourself. ***
+If a script fails, stop.
 PROMPT
 )"
     ;;
@@ -192,12 +185,9 @@ bash ${SCRIPTS}/start-slice.sh ${branch}
 <implement>
 go build ./...
 go test ./...
-git add -A && git commit -m "feat: <title from issue>" && git push
-*** NEVER use gh pr create directly ***
-bash ${SCRIPTS}/open-pr-with-review.sh "feat: <title>" "Closes #${issue}"
-pr_num=\$(gh pr list --repo ${REPO} --head ${branch} --state open --json number -q '.[0].number')
-bash ${SCRIPTS}/router-conveyor.sh record-started "\$pr_num"
-Stop.
+bash ${SCRIPTS}/finish-slice.sh ${branch} "feat: <title from issue>" "Closes #${issue}"
+*** finish-slice.sh commits, pushes and opens the PR. Never run git push or gh pr create yourself. ***
+If a script fails, stop.
 PROMPT
 )"
     ;;
