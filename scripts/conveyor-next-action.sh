@@ -51,6 +51,8 @@ remote_branches = [
 for remote_branch in sorted(remote_branches):
     local_name = remote_branch.removeprefix('origin/')
     feature = re.fullmatch(r'feat/issue-(\d+)', local_name)
+    if feature is None and not local_name.startswith('test/'):
+        continue  # only the conveyor's own names, not e.g. feat/issue-7-v2
 
     # Skip if no commits ahead of main (fast-path)
     r = subprocess.run(
