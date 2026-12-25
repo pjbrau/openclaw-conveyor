@@ -32,7 +32,7 @@ if [[ "$open_count" -eq 0 ]]; then
   # Happens when the agent pushes a branch then fails before running
   # open-pr-with-review.sh.  Preflight handles this action directly (no LLM).
   orphan_json="$(python3 - <<'PY'
-import subprocess, json, sys, os
+import subprocess, json, sys, os, re
 
 repo_root = subprocess.check_output(
     ['git', 'rev-parse', '--show-toplevel'], text=True).strip()
@@ -45,11 +45,12 @@ result = subprocess.run(
     capture_output=True, text=True, cwd=repo_root)
 remote_branches = [
     b.strip() for b in result.stdout.splitlines()
-    if b.strip().startswith('origin/test/') and b.strip() != 'origin/test/'
+    if b.strip().startswith(('origin/test/', 'origin/feat/issue-'))
 ]
 
 for remote_branch in sorted(remote_branches):
     local_name = remote_branch.removeprefix('origin/')
+    feature = re.fullmatch(r'feat/issue-(\d+)', local_name)
 
     # Skip if no commits ahead of main (fast-path)
     r = subprocess.run(
@@ -61,23 +62,41 @@ for remote_branch in sorted(remote_branches):
     # Skip if branch adds no new test functions vs main.
     # Squash-merges leave the branch "ahead" even after merging; checking for
     # new func Test lines avoids opening duplicate PRs for already-merged content.
-    diff_r = subprocess.run(
-        ['git', 'diff', 'origin/main', remote_branch, '--', '*.go'],
-        capture_output=True, text=True, cwd=repo_root)
-    has_new_tests = any(
-        line.startswith('+func Test')
-        for line in diff_r.stdout.splitlines()
-    )
-    if not has_new_tests:
-        continue
+    if feature is None:
+        diff_r = subprocess.run(
+            ['git', 'diff', 'origin/main', remote_branch, '--', '*.go'],
+            capture_output=True, text=True, cwd=repo_root)
+        has_new_tests = any(
+            line.startswith('+func Test')
+            for line in diff_r.stdout.splitlines()
+        )
+        if not has_new_tests:
+            continue
 
-    # Skip if an open PR already exists for this branch
+    # Skip if a PR is open for this branch, or one already covered this commit
+    # (closed by a human, or merged without deleting the branch). A failed lookup
+    # proves neither, so it waits for a later tick.
+    tip = subprocess.check_output(
+        ['git', 'rev-parse', remote_branch], text=True, cwd=repo_root).strip()
     pr_r = subprocess.run(
         ['gh', 'pr', 'list', '--repo', 'pjbrau/openclaw-router-proxy',
-         '--head', local_name, '--state', 'open', '--json', 'number'],
+         '--head', local_name, '--state', 'all', '--json', 'number,state,headRefOid'],
         capture_output=True, text=True)
-    if json.loads(pr_r.stdout.strip() or '[]'):
+    if pr_r.returncode != 0 or any(
+            p.get('state') == 'OPEN' or p.get('headRefOid') == tip
+            for p in json.loads(pr_r.stdout.strip() or '[]')):
         continue
+
+    # A feature PR must close its issue, or the merged issue is built again.
+    body = ''
+    if feature:
+        state_r = subprocess.run(
+            ['gh', 'issue', 'view', feature.group(1), '--repo', 'pjbrau/openclaw-router-proxy',
+             '--json', 'state', '-q', '.state'],
+            capture_output=True, text=True)
+        if state_r.stdout.strip() != 'OPEN':
+            continue
+        body = f'Closes #{feature.group(1)}'
 
     # Derive PR title from the latest commit subject
     msg_r = subprocess.run(
@@ -85,7 +104,7 @@ for remote_branch in sorted(remote_branches):
         capture_output=True, text=True, cwd=repo_root)
     title = msg_r.stdout.strip() or f'test: coverage slice for {local_name}'
 
-    print(json.dumps({"action": "open-pr", "branch": local_name, "title": title}))
+    print(json.dumps({"action": "open-pr", "branch": local_name, "title": title, "body": body}))
     sys.exit(0)
 PY
   )"
@@ -153,12 +172,17 @@ for issue in issues:
     # Derive expected branch name for this issue
     branch = f'feat/issue-{number}'
 
-    # Skip if a branch already exists remotely
+    # Skip if the branch on origin carries work. An empty one (pushed after a
+    # failed commit) is not in progress: start-slice reuses it.
     r = subprocess.run(
         ['git', 'ls-remote', '--heads', 'origin', branch],
         capture_output=True, text=True, cwd=repo_root)
     if r.stdout.strip():
-        continue
+        ahead = subprocess.run(
+            ['git', 'rev-list', '--count', f'origin/main..{r.stdout.split()[0]}'],
+            capture_output=True, text=True, cwd=repo_root)
+        if ahead.stdout.strip() != '0':  # has commits, or unknown here
+            continue
 
     # Skip if an open PR already references this issue
     pr_r = subprocess.run(
@@ -204,15 +228,20 @@ with open(sys.argv[1]) as f:
 def branch_for(pkg):
     return 'test/' + pkg.replace('/', '-') + '-coverage'
 
-# start-slice refuses a branch name that is already on origin, so a package whose
-# branch is still there is left alone and the next one is taken.
-heads = subprocess.run(['git', 'ls-remote', '--heads', 'origin'],
+# start-slice refuses a branch that carries commits on origin, so a package whose
+# branch does is left alone and the next one is taken.
+heads = subprocess.run(['git', 'ls-remote', '--heads', 'origin', 'refs/heads/test/*'],
                        capture_output=True, text=True, check=True).stdout
-taken = {line.split()[1].removeprefix('refs/heads/') for line in heads.splitlines()}
+taken = set()
+for sha, ref in (line.split() for line in heads.splitlines()):
+    ahead = subprocess.run(['git', 'rev-list', '--count', f'origin/main..{sha}'],
+                           capture_output=True, text=True)
+    if ahead.stdout.strip() != '0':
+        taken.add(ref.removeprefix('refs/heads/'))
 targets = [p for p in gaps if p['coverage'] < 100.0 and branch_for(p['package']) not in taken]
 if not targets:
     print(json.dumps({"action": "nothing-to-do",
-                      "reason": "every package is at 100% coverage or has its branch on origin"}))
+                      "reason": "every package is at 100% coverage or has unmerged work on origin"}))
     sys.exit(0)
 target = targets[0]
 pkg = target['package']

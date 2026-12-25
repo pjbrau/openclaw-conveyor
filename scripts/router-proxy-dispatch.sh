@@ -89,10 +89,11 @@ case "$action" in
   open-pr)
     branch="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["branch"])' "$action_json")"
     title="$(python3  -c 'import json,sys; print(json.loads(sys.argv[1])["title"])'  "$action_json")"
+    body="$(python3   -c 'import json,sys; print(json.loads(sys.argv[1]).get("body",""))' "$action_json")"
     echo "$LOG_TAG opening PR for orphan branch $branch"
     git fetch origin "$branch"
     git checkout -B "$branch" "origin/$branch"
-    pr_url="$(bash "$SCRIPTS/open-pr-with-review.sh" "$title" "")"
+    pr_url="$(bash "$SCRIPTS/open-pr-with-review.sh" "$title" "$body")"
     pr_num="$(gh pr list --repo "$REPO" --head "$branch" --state open --json number -q '.[0].number')"
     bash "$SCRIPTS/router-conveyor.sh" record-started "$pr_num"
     _notify "opened PR #$pr_num for $branch"

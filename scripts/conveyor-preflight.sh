@@ -47,11 +47,12 @@ case "$action" in
   open-pr)
     branch="$(echo "$action_json" | python3 -c "import json,sys; print(json.load(sys.stdin)['branch'])")"
     title="$(echo "$action_json"  | python3 -c "import json,sys; print(json.load(sys.stdin)['title'])")"
+    body="$(echo "$action_json"   | python3 -c "import json,sys; print(json.load(sys.stdin).get('body', ''))")"
     echo "Opening PR for orphaned branch: $branch"
     # Force-reset local branch to the remote state (avoids stale local divergence)
     git -C "$PROJECT_DIR" fetch origin "$branch"
     git -C "$PROJECT_DIR" checkout -B "$branch" "origin/$branch"
-    result="$(bash "$SCRIPT_DIR/open-pr-with-review.sh" "$title")"
+    result="$(bash "$SCRIPT_DIR/open-pr-with-review.sh" "$title" "$body")"
     pr_num="$(echo "$result" | python3 -c "import json,sys; print(json.load(sys.stdin)['pr'])")"
     bash "$SCRIPT_DIR/router-conveyor.sh" record-started "$pr_num"
     echo "Opened PR #$pr_num for $branch"

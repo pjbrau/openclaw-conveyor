@@ -30,6 +30,13 @@ abort_with_dead_branch() {
   exit 1
 }
 
+# An empty branch makes no PR, and left on origin it used to hide its issue.
+git fetch origin main --quiet
+if [[ "$(git rev-list --count origin/main..HEAD)" -eq 0 ]]; then
+  echo "no commits ahead of origin/main — refusing to open PR" >&2
+  exit 1
+fi
+
 BUILD_LOG="$(mktemp -t open-pr-build.XXXXXX.log)"
 TEST_LOG="$(mktemp -t open-pr-test.XXXXXX.log)"
 trap 'rm -f "$BUILD_LOG" "$TEST_LOG"' EXIT

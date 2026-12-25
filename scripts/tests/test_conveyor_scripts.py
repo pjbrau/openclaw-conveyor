@@ -3,6 +3,7 @@
 
 Run: python3 -m unittest discover -s scripts/tests
 """
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -99,6 +100,50 @@ class NothingReachesMainTest(Case):
         r = self.w.run("conveyor-next-action.sh")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('"suggested_branch": "test/internal-b-coverage"', r.stdout)
+
+
+class EmptyBranchTest(Case):
+    ISSUES = [{"number": 7, "title": "feat: x", "body": "", "labels": [{"name": "feature"}]}]
+
+    def oracle(self):
+        r = self.w.run("conveyor-next-action.sh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_an_empty_branch_does_not_hide_its_issue(self):
+        self.w.remote_branch("feat/issue-7")
+        self.w.set(issues=self.ISSUES)
+        self.assertEqual(self.oracle()["action"], "feature")
+        r = self.w.run("start-slice.sh", "feat/issue-7")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_work_without_a_pr_gets_one_that_closes_the_issue(self):
+        self.w.remote_branch("feat/issue-7", ahead=True)
+        self.w.set(issues=self.ISSUES)
+        action = self.oracle()
+        self.assertEqual((action["action"], action.get("branch"), action.get("body")),
+                         ("open-pr", "feat/issue-7", "Closes #7"))
+
+    def test_a_pr_closed_by_a_human_is_not_reopened(self):
+        self.w.remote_branch("feat/issue-7", ahead=True)
+        tip = self.w.git(self.w.remote, "rev-parse", "feat/issue-7")
+        self.w.set(issues=self.ISSUES,
+                   branch_prs={"feat/issue-7": [{"number": 3, "state": "CLOSED", "headRefOid": tip}]})
+        self.assertEqual(self.oracle()["action"], "nothing-to-do")
+
+    def test_open_pr_refuses_an_empty_branch(self):
+        self.w.git(self.w.proj, "checkout", "-q", "-b", "feat/issue-7")
+        r = self.w.run("open-pr-with-review.sh", "feat: x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse([c for c in self.w.calls() if c.startswith("pr create")])
+
+    def test_unpushed_local_commits_survive_a_restart(self):
+        self.assertEqual(self.w.run("start-slice.sh", "feat/issue-7").returncode, 0)
+        self.w.commit(self.w.proj, "never pushed", "wip.txt")
+        lost = self.w.git(self.w.proj, "rev-parse", "HEAD")
+        self.assertEqual(self.w.run("start-slice.sh", "feat/issue-7").returncode, 0)
+        refs = self.w.git(self.w.proj, "for-each-ref", "--format=%(objectname)", "refs/conveyor-backup")
+        self.assertIn(lost, refs)
 
 
 if __name__ == "__main__":

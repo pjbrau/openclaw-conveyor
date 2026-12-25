@@ -22,17 +22,20 @@ if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]] || ! git check-ref-format 
 fi
 
 git fetch "$REMOTE" main --quiet
-remote_branch="$(git ls-remote --heads "$REMOTE" "refs/heads/$BRANCH")"
-if [[ -n "$remote_branch" ]]; then
-  echo "error: branch '$BRANCH' already exists on $REMOTE — cannot recreate" >&2
+# An empty branch on the remote (pushed after a failed commit) is reused.
+remote_sha="$(git ls-remote --heads "$REMOTE" "refs/heads/$BRANCH" | cut -f1)"
+if [[ -n "$remote_sha" && "$(git rev-list --count "$REMOTE/main..$remote_sha" 2>/dev/null || echo unknown)" != "0" ]]; then
+  echo "error: branch '$BRANCH' already has commits on $REMOTE — cannot recreate" >&2
   exit 1
 fi
 
 git checkout main --quiet
 git reset --hard "$REMOTE/main" --quiet
 
-# A local branch that was never pushed is a leftover from a failed run.
+# A local branch of this name is left over from a failed run. Its commits may
+# never have been pushed, so they stay reachable under refs/conveyor-backup/.
 if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+  git update-ref "refs/conveyor-backup/$BRANCH/$(git rev-parse --short "refs/heads/$BRANCH")" "refs/heads/$BRANCH"
   git branch -D "$BRANCH" --quiet
 fi
 
