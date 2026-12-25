@@ -18,7 +18,7 @@ def call(command, conclusions, rollup_state="SUCCESS"):
     """Run one router-conveyor.sh command against a fake gh; return (result, gh argv log)."""
     nodes = [{"__typename": "CheckRun", "name": f"c{i}", "status": "COMPLETED", "conclusion": c}
              for i, c in enumerate(conclusions)]
-    pr = {"number": 1, "title": "t", "url": "u", "headRefName": "b", "headRefOid": "a", "mergeStateStatus": "CLEAN",
+    pr = {"number": 1, "title": "t", "url": "u", "headRefName": "test/b", "headRefOid": "a", "mergeStateStatus": "CLEAN",
           "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": rollup_state, "contexts": {"nodes": nodes}}}}]},
           "reviews": {"nodes": [{"author": {"login": "copilot-pull-request-reviewer"}}]},
           "reviewThreads": {"nodes": []}}

@@ -146,5 +146,37 @@ class EmptyBranchTest(Case):
         self.assertIn(lost, refs)
 
 
+class OtherPrsTest(Case):
+    """Green and reviewed PRs: only the conveyor's own are acted on."""
+
+    def open_prs(self, *prs):
+        check = {"__typename": "CheckRun", "name": "c", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        listed = [{"number": n, "headRefName": branch, "isDraft": draft, "title": "t", "url": "u"}
+                  for n, (branch, draft) in enumerate(prs, 1)]
+        self.w.set(open_prs=listed, pulls={str(p["number"]): {
+            **p, "headRefOid": "a" * 40, "mergeStateStatus": "CLEAN",
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS", "contexts": {"nodes": [check]}}}}]},
+            "reviews": {"nodes": [{"author": {"login": "copilot-pull-request-reviewer"}}]},
+            "reviewThreads": {"nodes": []}} for p in listed})
+
+    def action(self):
+        r = self.w.run("conveyor-next-action.sh")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["action"]
+
+    def test_foreign_and_draft_prs_are_neither_merged_nor_block_work(self):
+        self.open_prs(("my-own-wip", False), ("test/x-coverage", True))
+        self.assertEqual(self.action(), "nothing-to-do")
+        for number in ("1", "2"):
+            self.assertNotEqual(self.w.run("router-conveyor.sh", "merge", number).returncode, 0)
+        self.assertFalse([c for c in self.w.calls() if c.startswith("pr merge")])
+
+    def test_conveyor_and_automation_branches_are_still_merged(self):
+        for branch in ("test/x-coverage", "feat/issue-7", "chore/changelog-x", "deps/update-x", "fix/zizmor-x"):
+            with self.subTest(branch):
+                self.open_prs((branch, False))
+                self.assertEqual(self.action(), "merge")
+
+
 if __name__ == "__main__":
     unittest.main()

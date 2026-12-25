@@ -5,6 +5,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/project.sh"
 # Absolute: a path relative to the caller split the state over several files.
 STATE_DIR="${ROUTER_CONVEYOR_STATE_DIR:-$PROJECT_DIR/.river}"
 STATE_FILE="${ROUTER_CONVEYOR_STATE_FILE:-$STATE_DIR/router-conveyor-state.json}"
+# Branches the conveyor and its sibling jobs (changelog, dependency and workflow
+# lint) open PRs from. Any other PR belongs to a person or another agent session:
+# it is not merged, not pushed to, and does not hold up new work.
+BRANCH_PREFIXES="${ROUTER_CONVEYOR_BRANCH_PREFIXES:-test/ feat/issue- chore/changelog- deps/update- fix/zizmor-}"
 
 require_bin() {
   command -v "$1" >/dev/null 2>&1 || {
@@ -36,12 +40,16 @@ name="${REPO#*/}"
 
 pr_snapshot() {
   local pr="$1"
-  gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { number title url state headRefName headRefOid isDraft mergeStateStatus commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:100) { nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } reviews(first:20) { nodes { author { login } body submittedAt state commit { oid } } } reviewThreads(first:100) { nodes { id isResolved isOutdated path line comments(first:20) { nodes { author { login } body url createdAt } } } } } } }' \
+  gh api graphql -f query='query($owner:String!, $name:String!, $number:Int!) { repository(owner:$owner, name:$name) { pullRequest(number:$number) { number title url state headRefName headRefOid isDraft isCrossRepository mergeStateStatus commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:100) { nodes { __typename ... on CheckRun { name status conclusion } ... on StatusContext { context state } } } } } } } reviews(first:20) { nodes { author { login } body submittedAt state commit { oid } } } reviewThreads(first:100) { nodes { id isResolved isOutdated path line comments(first:20) { nodes { author { login } body url createdAt } } } } } } }' \
     -F owner="$owner" -F name="$name" -F number="$pr"
 }
 
 list_open_prs() {
-  gh pr list --repo "$REPO" --state open --limit 50 --json number,title,headRefName,updatedAt,url,isDraft
+  gh pr list --repo "$REPO" --state open --limit 50 --json number,title,headRefName,updatedAt,url,isDraft,isCrossRepository |
+    python3 -c 'import json, sys
+own = tuple(sys.argv[1].split())
+print(json.dumps([p for p in json.load(sys.stdin) if p["headRefName"].startswith(own)
+                  and not p.get("isDraft") and not p.get("isCrossRepository")]))' "$BRANCH_PREFIXES"
 }
 
 list_merged_prs() {
@@ -53,7 +61,7 @@ classify_pr() {
   local snapshot_file
   snapshot_file="$(mktemp)"
   pr_snapshot "$pr" >"$snapshot_file"
-  python3 - "$snapshot_file" <<'PY'
+  python3 - "$snapshot_file" "$BRANCH_PREFIXES" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f:
     payload = json.load(f)
@@ -107,7 +115,12 @@ elif not passed:
 else:
     ci = "success"
 
-if not summary_seen:
+ours = (pr.get("headRefName", "").startswith(tuple(sys.argv[2].split()))
+        and not pr.get("isDraft") and not pr.get("isCrossRepository"))
+
+if not ours:
+    state = "not_conveyor"
+elif not summary_seen:
     state = "waiting_for_summary"
 elif active_threads:
     state = "actionable_review"
