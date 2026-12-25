@@ -189,9 +189,20 @@ with open(path, "w") as f:
 PY
 }
 
+# merge_pr re-runs the gate itself. A caller holding this script (an LLM included)
+# may run `merge` whatever the oracle answered. The head that was classified is
+# pinned, so a push between the check and the merge makes GitHub refuse.
 merge_pr() {
-  local pr="$1"
-  gh pr merge "$pr" --repo "$REPO" --squash --delete-branch >/dev/null
+  local pr="$1" verdict state="" head=""
+  verdict="$(classify_pr "$pr")" || verdict=""
+  read -r state head < <(python3 -c 'import json, sys
+v = json.loads(sys.argv[1] or "{}")
+print(v.get("state") or "unknown", v.get("headRefOid") or "")' "$verdict") || true
+  if [[ "$state" != "merge_ready" || -z "$head" ]]; then
+    echo "merge refused: PR #$pr is '${state:-unknown}', not merge_ready" >&2
+    return 1
+  fi
+  gh pr merge "$pr" --repo "$REPO" --squash --delete-branch --match-head-commit "$head" >/dev/null
   record_merged_pr "$pr"
   gh pr view "$pr" --repo "$REPO" --json state,mergedAt,mergeCommit,url
 }
