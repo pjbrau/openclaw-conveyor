@@ -1,40 +1,58 @@
 #!/usr/bin/env bash
 # conveyor-preflight.sh — lightweight 60s dispatcher.
 #
-# Runs conveyor-next-action.sh (pure shell, ~5s, no LLM).
+# Runs conveyor-next-action.sh (pure shell, ~5s, no LLM; test coverage is only
+# read from the cache here, never measured).
 # - merge:        executes router-conveyor.sh merge directly (no LLM)
 # - open-pr:      checks out orphaned branch, opens PR + Copilot review (no LLM)
 # - wait:         exits quietly
-# - new-slice /
-#   fix-review:   bumps the LLM cron job's nextRunAtMs by a backoff delay so
+# - new-slice / fix-review /
+#   feature:      bumps the LLM cron job's nextRunAtMs by a backoff delay so
 #                 OpenClaw fires the full agent session; backoff grows with
 #                 consecutiveErrors to avoid hammering when rate-limited:
 #                   0 errors → +5 s
 #                   1 error  → +60 s
 #                   2 errors → +120 s
 #                   3+ errors→ +300 s
+#
+# While the dispatcher's agent lock is fresh, nothing is bumped or checked out.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)/openclaw-router-proxy}"
+source "$SCRIPT_DIR/project.sh"
 JOBS_STATE="${JOBS_STATE:-$HOME/.openclaw/cron/jobs-state.json}"
 CONVEYOR_JOB_ID="06801882-7703-44b5-a5f4-866749123947"
-LOCK_FILE="/tmp/conveyor-preflight.lock"
+LOCK_FILE="${CONVEYOR_PREFLIGHT_LOCK:-/tmp/conveyor-preflight.lock}"
+# Written by router-proxy-dispatch.sh when it fires an agent: same path and age.
+AGENT_LOCK_FILE="${AGENT_LOCK_FILE:-$HOME/.openclaw/locks/conveyor-pjbrau-openclaw-router-proxy.lock}"
+MAX_AGENT_AGE=1800
 
 # Prevent overlapping runs
 exec 9>"$LOCK_FILE"
 flock -n 9 || { echo "preflight already running, skipping"; exit 0; }
 
-cd "$REPO_ROOT"
+enter_project
 
-action_json="$("$SCRIPT_DIR/conveyor-next-action.sh" 2>&1)"
+action_json="$(CONVEYOR_COVERAGE_CACHE_ONLY=1 "$SCRIPT_DIR/conveyor-next-action.sh" 2>&1)"
 action="$(echo "$action_json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('action',''))")"
 
 echo "$(date -Iseconds) action=$action"
 
+# The dispatcher skips every run while its agent lock is fresh, so a bump would
+# only buy an LLM turn that reports the lock. open-pr would check out a branch in
+# the tree the agent is working in.
 case "$action" in
-  wait)
-    # Nothing to do
+  open-pr|feature|brainstorm|new-slice|fix-review)
+    lock_ts="$(cat "$AGENT_LOCK_FILE" 2>/dev/null || true)"
+    if [[ "$lock_ts" =~ ^[0-9]+$ ]] && (( $(date +%s) - lock_ts < MAX_AGENT_AGE )); then
+      echo "agent lock is fresh — leaving $action for a later tick"
+      exit 0
+    fi
+    ;;
+esac
+
+case "$action" in
+  wait|nothing-to-do)
     exit 0
     ;;
 
@@ -47,47 +65,18 @@ case "$action" in
   open-pr)
     branch="$(echo "$action_json" | python3 -c "import json,sys; print(json.load(sys.stdin)['branch'])")"
     title="$(echo "$action_json"  | python3 -c "import json,sys; print(json.load(sys.stdin)['title'])")"
+    body="$(echo "$action_json"   | python3 -c "import json,sys; print(json.load(sys.stdin).get('body', ''))")"
     echo "Opening PR for orphaned branch: $branch"
     # Force-reset local branch to the remote state (avoids stale local divergence)
-    git -C "$REPO_ROOT" fetch origin "$branch"
-    git -C "$REPO_ROOT" checkout -B "$branch" "origin/$branch"
-    result="$(bash "$SCRIPT_DIR/open-pr-with-review.sh" "$title")"
+    git -C "$PROJECT_DIR" fetch origin "$branch"
+    git -C "$PROJECT_DIR" checkout -B "$branch" "origin/$branch"
+    result="$(bash "$SCRIPT_DIR/open-pr-with-review.sh" "$title" "$body")"
     pr_num="$(echo "$result" | python3 -c "import json,sys; print(json.load(sys.stdin)['pr'])")"
     bash "$SCRIPT_DIR/router-conveyor.sh" record-started "$pr_num"
     echo "Opened PR #$pr_num for $branch"
     ;;
 
-  feature|brainstorm)
-    # Feature or brainstorm action — wake the LLM cron job to handle
-    echo "Starting LLM agent for $action"
-    python3 - "$JOBS_STATE" "$CONVEYOR_JOB_ID" <<'PY'
-import json, sys, time, os, tempfile, shutil
-
-state_path, job_id = sys.argv[1], sys.argv[2]
-now_ms = int(time.time() * 1000)
-
-with open(state_path) as f:
-    state = json.load(f)
-
-job = state['jobs'].get(job_id, {})
-job_state = job.get('state', {})
-
-# Immediate trigger for feature/brainstorm
-job_state['nextRunAtMs'] = now_ms + 1_000  # 1 second from now
-
-job['state'] = job_state
-state['jobs'][job_id] = job
-
-# Write atomically
-tmp = state_path + '.tmp'
-with open(tmp, 'w') as f:
-    json.dump(state, f, indent=2)
-shutil.move(tmp, state_path)
-print(f"Triggered LLM cron job for feature/brainstorm")
-PY
-    ;;
-
-  new-slice|fix-review)
+  feature|brainstorm|new-slice|fix-review)
     # Wake the LLM cron job after a backoff delay that grows with consecutive errors
     python3 - "$JOBS_STATE" "$CONVEYOR_JOB_ID" <<'PY'
 import json, sys, time, os, tempfile, shutil
