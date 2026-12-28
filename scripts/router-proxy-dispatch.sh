@@ -185,7 +185,8 @@ bash ${SCRIPTS}/start-slice.sh ${branch}
 <implement>
 go build ./...
 go test ./...
-bash ${SCRIPTS}/finish-slice.sh ${branch} "feat: <title from issue>" "Closes #${issue}"
+Title: if the issue title already starts with a type prefix (feat:, fix:, security:, perf:, docs:, test:, chore:, refactor:, also with a scope as in fix(api):), use the issue title unchanged. Otherwise put "feat: " in front of it.
+bash ${SCRIPTS}/finish-slice.sh ${branch} "<title>" "Closes #${issue}"
 *** finish-slice.sh commits, pushes and opens the PR. Never run git push or gh pr create yourself. ***
 If a script fails, stop.
 PROMPT

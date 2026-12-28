@@ -33,7 +33,11 @@ flock -n 9 || { echo "preflight already running, skipping"; exit 0; }
 
 enter_project
 
-action_json="$(CONVEYOR_COVERAGE_CACHE_ONLY=1 "$SCRIPT_DIR/conveyor-next-action.sh" 2>&1)"
+# A failure here used to exit without a word: the message was in the captured output.
+if ! action_json="$(CONVEYOR_COVERAGE_CACHE_ONLY=1 "$SCRIPT_DIR/conveyor-next-action.sh" 2>&1)"; then
+  echo "conveyor-next-action.sh failed: ${action_json:-<no output>}" >&2
+  exit 1
+fi
 action="$(echo "$action_json" | python3 -c "import json,sys; print(json.load(sys.stdin).get('action',''))")"
 
 echo "$(date -Iseconds) action=$action"
